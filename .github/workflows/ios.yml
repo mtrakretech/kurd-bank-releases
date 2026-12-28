@@ -56,7 +56,8 @@ jobs:
       - name: Newest Xcode and the project file
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)" && xcodebuild -version
-          command -v xcodegen >/dev/null || brew install -q xcodegen
+          curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o $RUNNER_TEMP/x.zip
+          unzip -q $RUNNER_TEMP/x.zip -d $RUNNER_TEMP && export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
           BUILD=$(( ${{ github.run_number }} + 100 ))
           VERSION=$(sed -n 's/.*MARKETING_VERSION: "\(.*\)"/\1/p' project.yml)
           sed -i '' "s/CURRENT_PROJECT_VERSION: \"[^\"]*\"/CURRENT_PROJECT_VERSION: \"$BUILD\"/" project.yml
