@@ -1,0 +1,48 @@
+name: iPhone and iPad screens
+
+# Opens every screen in the simulator, with invented people, and fails when one crashes. Started only by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      mac:
+        type: choice
+        options: [macos-26, macos-15, macos-15-intel]
+
+permissions:
+  contents: read
+
+jobs:
+  screens:
+    runs-on: ${{ inputs.mac }}
+    timeout-minutes: 60
+    defaults:
+      run: { shell: bash, working-directory: src/ios }
+    env: { BUNDLE_ID: work.mtrsoft.kurdbank, APPLE_TEAM_ID: "", FIREBASE_PROJECT_ID: "", FIREBASE_IOS_APP_ID: "", FIREBASE_IOS_API_KEY: "", FIREBASE_SENDER_ID: "", GOOGLE_IOS_CLIENT_ID: "", GOOGLE_IOS_URL_SCHEME: work.mtrsoft.kurdbank, ALERTS_HOST: "" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: mtrakretech/kurd-bank, ssh-key: "${{ secrets.SOURCE_KEY }}", path: src, persist-credentials: false }
+      - name: Project and simulators
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)" && xcodebuild -version
+          curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o $RUNNER_TEMP/x.zip
+          unzip -q $RUNNER_TEMP/x.zip -d $RUNNER_TEMP && $RUNNER_TEMP/xcodegen/bin/xcodegen generate
+          pick() { xcrun simctl list devices available -j | python3 -c '
+          import json,re,sys
+          d=json.load(sys.stdin)["devices"]
+          l=[([int(n) for n in re.findall(r"\d+",rt)],x["name"],x["udid"]) for rt,v in d.items() if "iOS" in rt for x in v if re.match(sys.argv[1],x["name"])]
+          print(sorted(l)[-1][2])' "$1"; }
+          echo "PHONE=$(pick 'iPhone .*Pro$')" >> $GITHUB_ENV; echo "PAD=$(pick 'iPad Air 11|iPad Pro 11')" >> $GITHUB_ENV
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project KurdBank.xcodeproj -scheme KurdBank -destination "id=$PHONE" -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|BUILD" | sed "s#$PWD/##" | sort -u | head -40
+      - name: Every screen
+        run: |
+          export TEST_RUNNER_SCREENSHOT_DIR="$PWD/screenshots"; bad=0
+          see() { TEST_RUNNER_DEVICE=$1 TEST_RUNNER_LOOKS=$3 xcodebuild test-without-building -project KurdBank.xcodeproj -scheme KurdBank -destination "id=$2" -derivedDataPath build > out.log 2>&1 || bad=1; grep -E "error:|Test Case.*(passed|failed)" out.log | sed "s#$PWD/##" | head -20; }
+          see phone "$PHONE" ckb-dark,en-light
+          see pad-wide "$PAD" ckb-dark
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screens, path: src/ios/screenshots, retention-days: 1 }
