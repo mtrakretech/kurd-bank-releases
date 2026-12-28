@@ -4,5 +4,10 @@
     "name": "2.7.0",
     "url": "https://github.com/mtrakretech/kurd-bank-releases/releases/download/v2.7.0/KurdBank-v2.7.0.apk",
     "sha256": "dda2e3094e88c51c1ee7011de49de72cdc11075853228500f9f745bd6f395e9a"
+  },
+  "ios": {
+    "code": 108,
+    "name": "2.7.0",
+    "url": "itms-beta://beta.itunes.apple.com/v1/app/6853110163"
   }
 }
