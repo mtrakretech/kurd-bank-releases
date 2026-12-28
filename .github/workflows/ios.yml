@@ -1,0 +1,116 @@
+name: iPhone to TestFlight
+
+# Builds the private app on a Mac, uploads it, waits until Apple has processed it, and then names it in version.json.
+# Logs here are public: keep them to errors and results. Started only by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Make older iPhone copies update to this build
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency: ios
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    container: swift:6.2-noble
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: mtrakretech/kurd-bank, ssh-key: "${{ secrets.SOURCE_KEY }}", persist-credentials: false }
+      - run: swift test --package-path ios/Core 2>&1 | grep -E "error:|failed|Executed" | head -30; exit ${PIPESTATUS[0]}
+        shell: bash
+
+  upload:
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run: { shell: bash, working-directory: src/ios }
+    env:
+      BUNDLE_ID: work.mtrsoft.kurdbank
+      FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+      FIREBASE_SENDER_ID: ${{ vars.FIREBASE_SENDER_ID }}
+      FIREBASE_IOS_APP_ID: ${{ vars.FIREBASE_IOS_APP_ID }}
+      FIREBASE_IOS_API_KEY: ${{ vars.FIREBASE_IOS_API_KEY }}
+      GOOGLE_IOS_CLIENT_ID: ${{ vars.GOOGLE_IOS_CLIENT_ID }}
+      GOOGLE_IOS_URL_SCHEME: ${{ vars.GOOGLE_IOS_URL_SCHEME }}
+      ALERTS_HOST: ${{ vars.ALERTS_HOST }}
+      APP_ID: ${{ vars.APP_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: here }
+      - uses: actions/checkout@v4
+        with: { repository: mtrakretech/kurd-bank, ssh-key: "${{ secrets.SOURCE_KEY }}", path: src, persist-credentials: false }
+      - name: Newest Xcode and the project file
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)" && xcodebuild -version
+          command -v xcodegen >/dev/null || brew install -q xcodegen
+          BUILD=$(( ${{ github.run_number }} + 100 ))
+          VERSION=$(sed -n 's/.*MARKETING_VERSION: "\(.*\)"/\1/p' project.yml)
+          sed -i '' "s/CURRENT_PROJECT_VERSION: \"[^\"]*\"/CURRENT_PROJECT_VERSION: \"$BUILD\"/" project.yml
+          xcodegen generate
+          echo "BUILD=$BUILD" >> $GITHUB_ENV; echo "VERSION=$VERSION" >> $GITHUB_ENV; echo "Version $VERSION ($BUILD)"
+      - name: Write the App Store Connect key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p ~/private_keys
+          printf '%s\n' "$ASC_KEY_P8" > ~/private_keys/AuthKey_${ASC_KEY_ID}.p8
+          echo "KEY_PATH=$HOME/private_keys/AuthKey_${ASC_KEY_ID}.p8" >> $GITHUB_ENV
+      - uses: actions/cache@v4
+        with: { path: ~/spm, key: "spm-${{ hashFiles('src/ios/project.yml') }}", restore-keys: spm- }
+      - name: Archive
+        run: |
+          set -o pipefail
+          xcodebuild -project KurdBank.xcodeproj -scheme KurdBank -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath $RUNNER_TEMP/KurdBank.xcarchive -clonedSourcePackagesDirPath ~/spm \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            archive 2>&1 | grep -E "error:|ARCHIVE" | sed "s#$PWD/##" | sort -u | head -60
+      - name: Export and upload
+        run: |
+          set -o pipefail
+          cat > $RUNNER_TEMP/export.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath $RUNNER_TEMP/KurdBank.xcarchive \
+            -exportOptionsPlist $RUNNER_TEMP/export.plist -exportPath $RUNNER_TEMP/export \
+            -allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" 2>&1 | grep -iE "error|succeeded|failed|uploaded" | head -30
+      - name: Remove the key
+        if: always()
+        run: cp ~/private_keys/*.p8 $RUNNER_TEMP/key.p8 2>/dev/null; rm -rf ~/private_keys
+      - name: Wait for Apple, then name the build in version.json
+        working-directory: here
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          python3 -m venv $RUNNER_TEMP/v && $RUNNER_TEMP/v/bin/pip -q install pyjwt cryptography certifi
+          $RUNNER_TEMP/v/bin/python tools/wait.py $RUNNER_TEMP/key.p8
+          rm -f $RUNNER_TEMP/key.p8
+          [ "$FORCE" = true ] || exit 0
+          git config user.name github-actions; git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git pull -q --rebase
+          python3 - <<'PY'
+          import json, os
+          v = json.load(open("version.json"))
+          v["ios"] = {"code": int(os.environ["BUILD"]), "name": os.environ["VERSION"], "url": f"itms-beta://beta.itunes.apple.com/v1/app/{os.environ['APP_ID']}"}
+          json.dump(v, open("version.json", "w"), indent=2); open("version.json", "a").write("\n")
+          PY
+          git add version.json; git commit -qm "iPhone $VERSION ($BUILD)"; git push -q
