@@ -13,6 +13,13 @@ permissions:
 
 jobs:
   screens:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { device: phone, looks: ckb-dark }
+          - { device: phone, looks: "en-light,ar-light" }
+          - { device: pad-wide, looks: ckb-dark }
     runs-on: ${{ inputs.mac }}
     timeout-minutes: 60
     defaults:
@@ -40,9 +47,8 @@ jobs:
         run: |
           export TEST_RUNNER_SCREENSHOT_DIR="$PWD/screenshots"; bad=0
           see() { TEST_RUNNER_DEVICE=$1 TEST_RUNNER_LOOKS=$3 xcodebuild test-without-building -project KurdBank.xcodeproj -scheme KurdBank -destination "id=$2" -derivedDataPath build > out.log 2>&1 || bad=1; grep -E "error:|Test Case.*(passed|failed)" out.log | sed "s#$PWD/##" | head -20; }
-          see phone "$PHONE" ckb-dark,en-light
-          see pad-wide "$PAD" ckb-dark
+          see ${{ matrix.device }} "$([ ${{ matrix.device }} = phone ] && echo $PHONE || echo $PAD)" "${{ matrix.looks }}"
           exit $bad
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: screens, path: src/ios/screenshots, retention-days: 1 }
+        with: { name: "screens-${{ strategy.job-index }}", path: src/ios/screenshots, retention-days: 1 }
