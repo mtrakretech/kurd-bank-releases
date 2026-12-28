@@ -1,1 +1,8 @@
-{}
+{
+  "android": {
+    "code": 8,
+    "name": "2.5.0",
+    "url": "https://github.com/mtrakretech/kurd-bank-releases/releases/download/v2.5.0/KurdBank-v2.5.0.apk",
+    "sha256": "769007384290cd24f1d9e4f60fbe25b32f1b83e3b655d21f18e57838067ab750"
+  }
+}
