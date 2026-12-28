@@ -9,11 +9,15 @@ on:
         description: Make older iPhone copies update to this build
         type: boolean
         default: true
+      mac:
+        description: Which Mac. Try another when one keeps waiting in the queue
+        type: choice
+        options: [macos-26, macos-15]
 
 permissions:
   contents: write
 
-concurrency: ios
+concurrency: ios-${{ inputs.mac }}
 
 jobs:
   rules:
@@ -27,7 +31,7 @@ jobs:
         shell: bash
 
   upload:
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 60
     defaults:
       run: { shell: bash, working-directory: src/ios }
